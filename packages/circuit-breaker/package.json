@@ -1,0 +1,29 @@
+{
+  "name": "@agentwatch/circuit-breaker",
+  "version": "0.1.0",
+  "description": "Infinite loop, cost, step-limit, and timeout circuit breakers for AI agents",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --coverage",
+    "lint": "eslint . --ext .ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["agent", "circuit-breaker", "loop-detection", "cost-guard", "timeout"],
+  "devDependencies": {
+    "@types/node": "^22.16.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "@vitest/coverage-v8": "^3.2.0",
+    "eslint": "^9.3.0",
+    "eslint-plugin-import": "^2.31.0",
+    "@types/chai": "^5.1.0",
+    "sinon": "^20.0.0",
+    "@types/sinon": "^20.0.0"
+  }
+}
