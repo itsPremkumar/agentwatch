@@ -1,0 +1,29 @@
+{
+  "name": "taskwatch",
+  "version": "0.1.0",
+  "description": "CLI for running, recovering, and monitoring AI agents with AgentWatch",
+  "type": "module",
+  "bin": {
+    "taskwatch": "./dist/cli.js"
+  },
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "lint": "eslint . --ext .ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["agent", "cli", "circuit-breaker", "crash-recovery", "instrumentation"],
+  "dependencies": {
+    "@agentwatch/circuit-breaker": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.16.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "@vitest/coverage-v8": "^3.2.0",
+    "eslint": "^9.3.0",
+    "sinon": "^20.0.0",
+    "@types/sinon": "^20.0.0"
+  }
+}
