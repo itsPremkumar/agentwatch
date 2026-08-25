@@ -1,0 +1,30 @@
+{
+  "name": "agentwatch",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Framework-agnostic AI agent observability + crash recovery layer",
+  "keywords": ["agent", "observability", "crash-recovery", "circuit-breaker", "tracing"],
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "test:coverage": "vitest run --coverage",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "dev": "pnpm -r dev"
+  },
+  "pnpm": {
+    "packageExtensions": {}
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.29.15",
+    "@types/node": "^22.5.0",
+    "@types/uuid": "^10.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.0.0"
+  }
+}

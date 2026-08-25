@@ -1,0 +1,318 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# AgentWatch Release Automation (changesets edition)
+# Project: itsPremkumar/agentwatch
+#
+# How it works (per-package versioning for monorepos):
+#   1. Contributors author .changeset/*.md files describing changes.
+#   2. On merge to `main`, the `version` job runs `changeset version`, which
+#      bumps each affected package per semver and rewrites CHANGELOGs.
+#   3. The `release` job publishes:
+#        • npm packages       → `changeset publish` (CLI + SDK)
+#        • GitHub Release     → auto-generated changelog from all changesets
+#   4. A consumer PR is opened when changesets are added but not yet released,
+#      so `main` never ships un-released changes.
+#
+# Based on oss-company-infra patterns (commit 931f0d9).
+# ─────────────────────────────────────────────────────────────────────────────
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to release from"
+        required: false
+        default: main
+  workflow_call:
+    inputs:
+      ref:
+        description: "Branch or tag to release from"
+        required: false
+        type: string
+        default: main
+
+permissions:
+  contents: write       # publish releases, push tags/branches
+  packages: write       # publish container images
+  pull-requests: write  # update release PRs
+  id-token: write       # npm provenance (recommended)
+
+concurrency:
+  # Only one release at a time; never cancel a release mid-flight.
+  group: release-${{ github.ref }}
+  cancel-in-running: false
+
+env:
+  REGISTRY:  ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ── 1. Version: consume changesets, bump, commit, push ──────────────────────
+  version:
+    name: Version packages
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.signal.outputs.released }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                       # changesets needs full history + tags
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION || '22' }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Apply changeset versions
+        run: npx changeset version
+
+      - name: Commit version bumps & changelogs
+        id: commit
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: version packages [skip ci]"
+          else
+            echo "No changes to commit — nothing to release."
+          fi
+
+      - name: Push versions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git push origin HEAD:${{ github.ref }}
+
+      # Detect the newly-created release tag so downstream jobs can react.
+      - name: Resolve release tag
+        id: tag
+        run: |
+          TAG=$(git describe --tags --exact-match HEAD 2>/dev/null || echo "")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Signal release status
+        id: signal
+        run: echo "released=true" >> "$GITHUB_OUTPUT"
+
+  # ── 2. Publish npm packages (CLI binary + SDK) ──────────────────────────────
+  publish-npm:
+    name: Publish npm packages
+    needs: version
+    if: always() && success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION || '22' }}
+          cache: pnpm
+          registry-url: https://registry.npmjs.org/
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build packages
+        run: pnpm -r build
+
+      - name: Publish packages to npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc
+          npx changeset publish
+
+      - name: Show publish summary
+        run: npx changeset published || true
+
+  # ── 3. GitHub Release with changelogs ───────────────────────────────────────
+  github-release:
+    name: GitHub Release
+    needs: [version, publish-npm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Read release metadata
+        id: meta
+        run: |
+          TAG="${{ needs.version.outputs.tag }}"
+          if [ -z "$TAG" ]; then
+            # Resolve from the current commit.
+            TAG=$(git describe --tags --exact-match HEAD 2>/dev/null || \
+                git tag --points-at HEAD 2>/dev/null | head -n1 || echo "")
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          RELEASE_NAME="Release ${TAG}"
+          echo "name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
+
+          # Prefer the root or CLI changelog produced by changesets.
+          CHANGELOG=""
+          for f in CHANGELOG.md packages/*/CHANGELOG.md cli/CHANGELOG.md; do
+            if [ -f "$f" ]; then CHANGELOG=$(cat "$f"); break; fi
+          done
+          echo "changelog<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$CHANGELOG" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      # Fallback: build a changelog from git history if none was written.
+      - name: Fallback changelog from git log
+        if: steps.meta.outputs.changelog == ''
+        id: gitlog
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=1 2>/dev/null || echo "")
+          if [ -n "$LAST_TAG" ]; then
+            CL=$(git log --oneline "$LAST_TAG..HEAD" --pretty=format:'* %s (%an)')
+          else
+            CL=$(git log --oneline --pretty=format:'* %s (%an)')
+          fi
+          echo "changelog<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$CL" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.meta.outputs.name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          body: |
+            ## Changelog
+
+            ${{ steps.meta.outputs.changelog }}
+
+            ## Full Changelog
+            ${{ github.event.repository.html_url }}/compare/${{ steps.meta.outputs.tag }}...HEAD
+          draft: false
+          prerelease: ${{ startsWith(steps.meta.outputs.tag, 'v0.') || contains(steps.meta.outputs.tag, '-beta') || contains(steps.meta.outputs.tag, '-alpha') }}
+          files: |
+            dist/**/*
+            packages/*/dist/**/*
+
+      - name: List release assets
+        run: echo "GitHub Release ${{ steps.meta.outputs.tag }} published with changelog + assets."
+
+  # ── 4. Container image (optional; only when a Dockerfile exists) ────────────
+  publish-image:
+    name: Publish container image
+    needs: version
+    if: always() && success() && hashFiles('**/Dockerfile') != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract version from git tag
+        id: version
+        run: |
+          TAG=${{ needs.version.outputs.tag }}
+          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+
+      - name: Build and push image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.source=${{ github.repository }}
+
+  # ── 5. Dashboard deploy (production) ────────────────────────────────────────
+  deploy-dashboard:
+    name: Deploy dashboard (production)
+    needs: version
+    if: always() && success()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION || '22' }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+
+      - name: Build packages
+        run: pnpm -r build
+
+      # Deploy the dashboard. Default: Vercel production.
+      # Set DASHBOARD_HOST='netlify' (repo variable) to switch providers.
+      - name: Deploy to Vercel (production)
+        if: vars.DASHBOARD_HOST != 'netlify' && vars.DASHBOARD_HOST != 'cloudflare'
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          working-directory: ./apps/dashboard
+        env:
+          VERCEL_ARG: '--prod -d'
+
+      - name: Deploy to Netlify (production)
+        if: vars.DASHBOARD_HOST == 'netlify'
+        uses: nwtg/netlify-actions/cli-action@v1
+        with:
+          args: deploy --prod --dir=apps/dashboard/dist
+          publish-dir: apps/dashboard/dist
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+
+      - name: Deploy to Cloudflare Pages (production)
+        if: vars.DASHBOARD_HOST == 'cloudflare'
+        uses: cloudflare/pages-action@v1
+        with:
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          projectName: agentwatch-dashboard
+          directory: apps/dashboard/dist
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}

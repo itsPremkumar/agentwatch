@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+*.tgz
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+
+# Build output
+dist/
+*.tsbuildinfo
+coverage/
+*.js.map
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Ignore compiled JS, but not test files
+*.js
+!.test.ts
+
+# Logs
+*.log
+
+# Environment
+.env
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,39 @@
+{
+  "name": "agentwatch-cli",
+  "version": "0.0.0",
+  "description": "AgentWatch CLI — run, recover, and inspect AI agents",
+  "license": "Apache-2.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "module": "dist/index.js",
+  "bin": {
+    "agentwatch": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@agentwatch/core": "workspace:*",
+    "@agentwatch/circuit-breaker": "workspace:*",
+    "@agentwatch/trace": "workspace:*",
+    "@clack/prompts": "^0.11.0",
+    "commander": "^12.1.0",
+    "picocolors": "^1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.5.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.0.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@3.0.0/source.json",
+  "changelog": "@changesets/react-app",
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "restricted",
+  "baseBranch": "main",
+  "updateInternalVersions": true,
+  "ignore": [],
+  "privatePackages": {
+    "version": false,
+    "changelog": false,
+    "autoConfirm": false,
+    "updateNotUsedIncidents": false
+  }
+}

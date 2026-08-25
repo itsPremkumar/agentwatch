@@ -1,0 +1,90 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# AgentWatch Dependabot Configuration
+# Project: itsPremkumar/agentwatch
+#
+# Drop-in from oss-company-infra dependabot template (commit 931f0d9).
+# Monitors npm, GitHub Actions, and Docker ecosystems.
+# Updates are grouped: 1 PR per ecosystem per week.
+# ─────────────────────────────────────────────────────────────────────────────
+version: 2
+
+# Use the new commit-message configuration for consistency
+git:
+  author:
+    name: dependabot[bot]
+    email: 49699333+dependabot[bot]@users.noreply.github.com
+  signing:
+    # Sign commits with GPG if available (optional)
+    # gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+
+# ── Update schedule ─────────────────────────────────────────────────────────
+updates:
+  # ── Node.js / JavaScript ─────────────────────────────────────────────────
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "devops-team"
+    assignees:
+      - "itsPremkumar"
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+      include: "scope"
+    # Group minor and patch updates into a single PR per week
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    # Security updates bypass grouping — always individual PRs
+    vulnerability-alerts:
+      - dependency-name: "*"
+        'permissions': ["write"]
+
+  # ── GitHub Actions ──────────────────────────────────────────────────────
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "09:00"
+      timezone: "America/New_York"
+    reviewers:
+      - "devops-team"
+    assignees:
+      - "itsPremkumar"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      github-actions-minor:
+        update-types: ["minor"]
+      github-actions-patch:
+        update-types: ["patch"]
+
+  # ── Docker ──────────────────────────────────────────────────────────────
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "09:00"
+      timezone: "America/New_York"
+    reviewers:
+      - "devops-team"
+    assignees:
+      - "itsPremkumar"
+    commit-message:
+      prefix: "docker"
+      include: "scope"
+    groups:
+      docker-minor:
+        update-types: ["minor"]
+      docker-patch:
+        update-types: ["patch"]

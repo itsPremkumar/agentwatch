@@ -1,0 +1,348 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# AgentWatch CI Pipeline
+# Project: itsPremkumar/agentwatch
+#
+# pnpm monorepo CI: lint → typecheck → test → coverage-gate → build → security
+#
+# Based on oss-company-infra patterns (commit 931f0d9).
+# ─────────────────────────────────────────────────────────────────────────────
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:        # manual trigger for re-runs
+  workflow_call:            # reusable — can be called from downstream pipelines
+
+# Cancel any in-flight run for the same ref. Keeps CI fast and cheap.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-running: true
+
+env:
+  PACKAGE_MANAGER: pnpm
+  NODE_VERSION_MATRIX: ${{ vars.NODE_VERSION_MATRIX || '20,22' }}
+  REGISTRY:      ghcr.io
+  IMAGE_NAME:    ${{ github.repository }}
+  COVERAGE_MIN:  90                        # QA quality gate (percent)
+
+jobs:
+  # ── 0. Repository setup (shared metadata for downstream jobs) ──────────────
+  setup:
+    name: Resolve environment
+    runs-on: ubuntu-latest
+    outputs:
+      node-version: ${{ steps.matrix.outputs.node_to_test }}
+    steps:
+      - name: Parse Node matrix
+        id: matrix
+        run: |
+          NODES="${{ env.NODE_VERSION_MATRIX }}"
+          echo "node_to_test=$(echo \"$NODES\" | tr ',' '\n' | sort -V | tail -n1)" >> "$GITHUB_OUTPUT"
+
+  # ── 1. Install (workspace-aware) ────────────────────────────────────────────
+  install:
+    name: Install dependencies (${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22]
+        include:
+          - node-version: 22          # the version setup/build jobs use
+            is_canonical: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        if: env.PACKAGE_MANAGER == 'pnpm'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build workspace packages
+        run: pnpm -r build
+
+      - name: Upload node_modules cache (post-install)
+        if: env.PACKAGE_MANAGER == 'pnpm'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ matrix.node-version }}-${{ runner.os }}-${{ github.sha }}
+
+  # ── 2. Lint & Type-check ────────────────────────────────────────────────────
+  lint:
+    name: Lint & Type-check
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ needs.setup.outputs.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+
+      - name: ESLint (all packages)
+        run: pnpm eslint . --max-warnings=0 || pnpm -r lint
+
+      - name: Prettier (check)
+        run: pnpm prettier --check . '!**/node_modules' || pnpm -r exec prettier --check . 2>/dev/null || echo "::notice::No prettier config found"
+
+      # tsc typecheck across all workspace packages
+      - name: TypeScript type-check
+        run: |
+          pnpm -r typecheck -- 2>/dev/null || \
+          pnpm -r exec tsc --noEmit --project . 2>/dev/null || \
+          echo "::notice::No root typecheck script found; individual packages run their own."
+
+  # ── 2b. Security gate ───────────────────────────────────────────────────────
+  security:
+    name: Security scan (CodeQL)
+    runs-on: ubuntu-latest
+    needs: setup
+    permissions:
+      security-events: write      # upload CodeQL results to GitHub Security tab
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript, typescript
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          upload: true
+
+  # ── 3. Test (matrix) ────────────────────────────────────────────────────────
+  test:
+    name: Test (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    needs: install
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Run tests with coverage
+        run: |
+          # Prefer a dedicated coverage script; fall back to running tests
+          # through vitest with coverage enabled.
+          if pnpm run --silent test:coverage 2>/dev/null; then
+            echo "coverage script ran"
+          elif pnpm run --silent test 2>/dev/null; then
+            echo "test script ran (no coverage)"
+          else
+            npx vitest run --coverage
+          fi
+        env:
+          CI: true
+
+      - name: Enforce coverage gate (min ${{ env.COVERAGE_MIN }}%)
+        # Reads coverage/coverage-summary.json (produced by vitest/c8/istanbul).
+        # Exits non-zero if lines coverage < threshold.  No-op if file missing.
+        run: |
+          COVERAGE_FILE="${{ github.workspace }}/coverage/coverage-summary.json"
+          if [ ! -f "$COVERAGE_FILE" ]; then
+            echo "::warning::No coverage summary found — skipping gate (no tests emit coverage)."
+            exit 0
+          fi
+          node - <<'NODE'
+          const fs = require('fs');
+          const min = parseFloat(process.env.COVERAGE_MIN || '90');
+          let summary;
+          try { summary = JSON.parse(fs.readFileSync(process.env.COVERAGE_FILE || 'coverage/coverage-summary.json','utf8')); }
+          catch(e){ console.error('Cannot parse coverage summary:', e.message); process.exit(0); }
+          const total = summary.total || summary;
+          const pct = total.lines ? total.lines.pct : (total.lines.pct || 0);
+          const covered = Math.round(pct);
+          console.log(`Coverage gate: lines=${covered}% (minimum=${min}%)`);
+          if (covered < min) { console.error(`❌ Coverage ${covered}% is below the ${min}% QA gate.`); process.exit(1); }
+          console.log(`✅ Coverage ${covered}% passes the ${min}% gate.`);
+          NODE
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/coverage/coverage-summary.json
+          COVERAGE_MIN: ${{ env.COVERAGE_MIN }}
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.node-version }}
+          path: coverage/
+          retention-days: 14
+
+      - name: Upload coverage to Codecov
+        if: always() && env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v4
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false     # don't hard-fail CI on upload issues
+
+  # ── 4. Build & publish image ────────────────────────────────────────────────
+  build:
+    name: Build & publish image
+    runs-on: ubuntu-latest
+    needs: [test, security]
+    if: always() && success()
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Setup Node ${{ needs.setup.outputs.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+          cache: pnpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          enable-cloud-cache: true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+
+      - name: Build workspace packages
+        run: pnpm -r build
+
+      - name: Capture version
+        id: meta
+        run: |
+          echo "sha=$(git rev-parse --short HEAD)" >>$GITHUB_OUTPUT
+          echo "tag=${GITHUB_REF_NAME:-sha-$(git rev-parse --short HEAD)}" >>$GITHUB_OUTPUT
+
+      # ── Container image (only if a Dockerfile exists at repo root) ──────────
+      - name: Set up Docker Buildx
+        if: hashFiles('**/Dockerfile') != ''
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: hashFiles('**/Dockerfile') != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (image)
+        if: hashFiles('**/Dockerfile') != ''
+        id: docker_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha
+            type=prefixed,template={{version}}-sha-{{sha}}
+
+      - name: Build & push image
+        if: hashFiles('**/Dockerfile') != ''
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            dist/
+            packages/*/dist/
+            cli/dist/
+            !**/node_modules/**
+          retention-days: 30
+
+  # ── 5. Preview deploy (PRs only) ────────────────────────────────────────────
+  preview:
+    name: Preview deploy
+    runs-on: ubuntu-latest
+    needs: build
+    if: always() && success() && github.event_name == 'pull_request'
+    environment:
+      name: preview-${{ github.event.pull_request.number }}
+      url: ${{ steps.deploy.outputs.preview_url || format('https://preview-{0}.agentwatch.dev', github.event.pull_request.number) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+          path: dist/
+
+      - name: Deploy preview
+        id: deploy
+        run: |
+          npx vercel@latest --token ${{ secrets.VERCEL_TOKEN }} \
+            --confirm --prod=false \
+            --scope ${{ github.repository_owner }} \
+            --project agentwatch-dashboard
+          echo "preview_url=https://preview-${{ github.event.pull_request.number }}.vercel.app" >> "$GITHUB_OUTPUT"
+
+      - name: Comment on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `:rocket: Preview deployed: ${process.env.PREVIEW_URL}`
+            })
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}

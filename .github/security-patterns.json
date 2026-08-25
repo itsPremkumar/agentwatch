@@ -1,0 +1,165 @@
+{
+  "name": "AgentWatch Security Patterns",
+  "description": "Agent threat detection rules for CodeQL / semgrep code scanning. Tailored for AI agent observability infrastructure.",
+  "version": "1.0.0",
+  "patterns": [
+    {
+      "id": "AWSEC-001",
+      "title": "Unbounded Agent Loop Execution",
+      "description": "Detects agent execution loops without step limits or timeout guards, which can lead to infinite loops or runaway costs.",
+      "severity": "critical",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "pattern": "Agent execution loop missing circuit-breaker guard (StepBudget, TimeoutGuard, or CostCircuitBreaker)",
+      "cwe": "CWE-835",
+      "owasp": "A03:2021 - Injection",
+      "tags": ["agent", "loop", "circuit-breaker", "cost-budget"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "while (!agent.done)",
+        "while (true)",
+        "for (;;) agent.step()",
+        ".run() without timeout"
+      ],
+      "mitigation": "Always wrap agent execution loops with StepBudget, TimeoutGuard, and CostCircuitBreaker guards."
+    },
+    {
+      "id": "AWSEC-002",
+      "title": "Tool Call Injection via Untrusted Input",
+      "description": "Detects agent tool calls using untrusted or user-controlled input without sanitization, which can lead to tool call injection attacks.",
+      "severity": "critical",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-94",
+      "owasp": "A03:2021 - Injection",
+      "tags": ["agent", "tool-call", "injection", "sanitization"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "agent.call_tool(user_input)",
+        "agent.run_tool(req.body.tool_name)",
+        "execute_tool(prompt=req.body)"
+      ],
+      "mitigation": "Validate and whitelist all tool names and parameters from untrusted sources before passing to agent execution."
+    },
+    {
+      "id": "AWSEC-003",
+      "title": "Sensitive Data Exposure in Agent Logs",
+      "description": "Detects logging of sensitive data (API keys, tokens, PII) in agent execution logs or checkpoint files.",
+      "severity": "high",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-532",
+      "owasp": "A09:2021 - Security Logging and Monitoring Failures",
+      "tags": ["agent", "logging", "sensitive-data", "PII"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "agent_log.append({ body: response })",
+        "console.log(api_response)",
+        "checkpoint.save({ env: process.env })"
+      ],
+      "mitigation": "Redact sensitive fields before logging. Use a secure logger that masks API keys, tokens, and PII by default."
+    },
+    {
+      "id": "AWSEC-004",
+      "title": "Unvalidated MCP Tool Registration",
+      "description": "Detects MCP servers that register tools without validation of tool parameters or return schemas, allowing malicious tool injection.",
+      "severity": "high",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-20",
+      "owasp": "A03:2021 - Injection",
+      "tags": ["mcp", "tool-registration", "validation", "schema"],
+      "languages": ["typescript", "javascript"],
+      "sink_patterns": [
+        "server.addTool(toolSpec)",
+        "session.register_tool(name=req.name)",
+        "mcp_tools.push(req.body)"
+      ],
+      "mitigation": "Validate all MCP tool registrations against a schema. Reject tools with unvalidated parameter or return type definitions."
+    },
+    {
+      "id": "AWSEC-005",
+      "title": "Insecure SQLite Checkpoint Storage",
+      "description": "Detects checkpoint files stored without encryption or access control, exposing agent state to local privilege escalation.",
+      "severity": "medium",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-311",
+      "owasp": "A02:2021 - Cryptographic Failures",
+      "tags": ["agent", "checkpoint", "sqlite", "encryption"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "better_sqlite3('./checkpoints.db')",
+        "DB_PATH = process.env.DB_PATH || './data.db'",
+        "checkpoint.save({ unencrypted: true })"
+      ],
+      "mitigation": "Encrypt checkpoint databases at rest. Use per-run encryption keys and restrict file permissions to the executing user only."
+    },
+    {
+      "id": "AWSEC-006",
+      "title": "Token Budget Overflow in Cost Circuit Breaker",
+      "description": "Detects cost circuit breakers that track tokens without hard caps, allowing unbounded spending by agent runs.",
+      "severity": "high",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-770",
+      "owasp": "A05:2021 - Security Misconfiguration",
+      "tags": ["agent", "cost", "token-budget", "circuit-breaker"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "CostCircuitBreaker({ budget: Infinity })",
+        "budgetUSD = req.query.budget",
+        "maxTokens = user_input * 1000"
+      ],
+      "mitigation": "Enforce hard token and USD budget caps. Validate budget parameters from untrusted sources against a maximum allowed value."
+    },
+    {
+      "id": "AWSEC-007",
+      "title": "Causality Trace Tampering",
+      "description": "Detects trace data that can be modified after creation, breaking crash recovery and audit integrity.",
+      "severity": "medium",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-312",
+      "owasp": "A02:2021 - Cryptographic Failures",
+      "tags": ["agent", "trace", "causality", "integrity"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "trace.events.push(event)",
+        "UPDATE traces SET events = ? WHERE id = ?",
+        "traceLog.write({ event: userInput })"
+      ],
+      "mitigation": "Make trace events append-only with cryptographic chaining (hash chain or Merkle tree). Reject modifications to existing trace records."
+    },
+    {
+      "id": "AWSEC-008",
+      "title": "SSRF via Agent URL Access Tool",
+      "description": "Detects agent URL access tools that fetch arbitrary user-specified URLs without SSRF protection.",
+      "severity": "high",
+      "category": "agent-threat",
+      "pattern_type": "codeql",
+      "cwe": "CWE-918",
+      "owasp": "A10:2021 - Server-Side Request Forgery",
+      "tags": ["agent", "ssrf", "url-fetch", "network"],
+      "languages": ["typescript", "javascript", "python"],
+      "sink_patterns": [
+        "fetch(url = req.body.url)",
+        "http.get(req.query.endpoint)",
+        "axios(req.body.url)"
+      ],
+      "mitigation": "Implement SSRF protection: URL allowlists, private IP blocking, and DNS rebinding prevention for all agent URL access tools."
+    }
+  ],
+  "rulesets": {
+    "agent-threat-detection": {
+      "description": "Full ruleset for AI agent threat detection",
+      "enabled_patterns": ["AWSEC-001", "AWSEC-002", "AWSEC-003", "AWSEC-004", "AWSEC-005", "AWSEC-006", "AWSEC-007", "AWSEC-008"],
+      "severity_threshold": "medium"
+    },
+    "agent-threat-minimal": {
+      "description": "Minimal ruleset focusing on critical agent threats",
+      "enabled_patterns": ["AWSEC-001", "AWSEC-002", "AWSEC-004", "AWSEC-008"],
+      "severity_threshold": "critical"
+    }
+  }
+}
