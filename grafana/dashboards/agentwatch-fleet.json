@@ -1,0 +1,116 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "agentwatch-fleet",
+    "title": "AgentWatch Fleet Dashboard",
+    "tags": ["agentwatch", "fleet", "observability"],
+    "timezone": "UTC",
+    "schemaVersion": 38,
+    "refresh": "10s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Fleet Health Status",
+        "type": "stat",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_fleet_healthy_agents", "legendFormat": "Healthy"}],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+        "thresholds": [
+          {"value": 0, "colorMode": "critical", "op": "lt", "fill": true, "line": true},
+          {"value": 5, "colorMode": "warning", "op": "lt", "fill": true, "line": true},
+          {"value": 10, "colorMode": "ok", "op": "gt", "fill": true, "line": true}
+        ],
+        "unit": "short",
+        "description": "Number of healthy agents in the fleet"
+      },
+      {
+        "id": 2,
+        "title": "Average Latency",
+        "type": "graph",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_avg_latency_ms", "legendFormat": "Avg Latency"}],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+        "thresholds": [
+          {"value": 500, "colorMode": "warning", "op": "gt"},
+          {"value": 1000, "colorMode": "critical", "op": "gt"}
+        ],
+        "unit": "ms",
+        "description": "Average task latency across the fleet"
+      },
+      {
+        "id": 3,
+        "title": "Error Rate",
+        "type": "gauge",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_error_rate", "legendFormat": "Error Rate"}],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+        "thresholds": [
+          {"value": 0.05, "colorMode": "warning", "op": "gt"},
+          {"value": 0.1, "colorMode": "critical", "op": "gt"}
+        ],
+        "unit": "percentunit",
+        "description": "Fleet-wide error rate"
+      },
+      {
+        "id": 4,
+        "title": "Throughput (tasks/min)",
+        "type": "graph",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_throughput_per_minute", "legendFormat": "Tasks/min"}],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+        "unit": "short",
+        "description": "Task throughput across the fleet"
+      },
+      {
+        "id": 5,
+        "title": "Total Token Usage",
+        "type": "stat",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_total_tokens", "legendFormat": "Tokens"}],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+        "unit": "short",
+        "description": "Total tokens consumed across all agents"
+      },
+      {
+        "id": 6,
+        "title": "Cost per Hour",
+        "type": "graph",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_cost_per_hour_usd", "legendFormat": "$/hr"}],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+        "unit": "currencyUSD",
+        "description": "Cost per hour across the fleet"
+      },
+      {
+        "id": 7,
+        "title": "Top Agents by Latency",
+        "type": "table",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "topk(10, agentwatch_agent_latency_ms)", "legendFormat": "{{agent_id}}"}],
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+        "unit": "ms",
+        "description": "Top 10 agents by current latency"
+      },
+      {
+        "id": 8,
+        "title": "Offline Agents",
+        "type": "stat",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [{"expr": "agentwatch_offline_agents", "legendFormat": "Offline"}],
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+        "thresholds": [
+          {"value": 0, "colorMode": "ok"},
+          {"value": 1, "colorMode": "warning", "op": "gt"},
+          {"value": 3, "colorMode": "critical", "op": "gt"}
+        ],
+        "unit": "short",
+        "description": "Number of offline agents"
+      }
+    ],
+    "time": {"from": "now-6h", "to": "now"},
+    "timepicker": {"refresh_intervals": ["5s", "10s", "30s", "1m", "5m"]},
+    "templating": {"list": []},
+    "annotations": {"list": []}
+  },
+  "overwrite": true
+}
